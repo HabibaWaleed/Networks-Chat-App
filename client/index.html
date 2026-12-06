@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Messaging App</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <main>
+        <!-- Login and registration screen -->
+        <section id="login-screen">
+            <h1>Messaging App</h1>
+
+            <form id="login-form">
+                <label for="username">Username</label>
+                <input type="text" id="username" required>
+
+                <label for="password">Password</label>
+                <input type="password" id="password" required>
+
+                <button type="submit">Log In</button>
+            </form>
+
+            <p id="login-error"></p>
+        </section>
+
+        <!-- Chat list screen -->
+        <section id="chat-list-screen" hidden>
+            <header>
+                <h1>Chats</h1>
+                <button id="logout-button">Log Out</button>
+            </header>
+
+            <ul id="chat-list">
+                <!-- JavaScript will add people and groups here -->
+            </ul>
+        </section>
+
+        <!-- Individual conversation screen -->
+        <section id="chat-screen" hidden>
+            <header>
+                <button id="back-button">Back</button>
+                <h1 id="chat-title">Chat</h1>
+                <label for="protocol-select">Protocol:</label>
+<select id="protocol-select">
+    <option value="websocket">WebSocket</option>
+    <option value="sse">SSE</option>
+</select>
+
+<span id="connection-status">Disconnected</span>
+            </header>
+
+            <div id="messages">
+                <!-- JavaScript will add messages here -->
+            </div>
+
+            <p id="typing-indicator"></p>
+
+            <form id="message-form">
+                <input
+                    type="text"
+                    id="message-input"
+                    placeholder="Write a message..."
+                    autocomplete="off"
+                    required
+                >
+                <button type="submit">Send</button>
+            </form>
+        </section>
+    </main>
+
+    <script src="app.js"></script>
+</body>
+</html>
+
+<!-- el 7eta d 3ashan:
+- Login screen: username and password 
+- Chat list screen (messages not whatsapp) 
+- Chat screen
+- Back button
+- Message form
+- Connection status and typing indicator -->
+ 
