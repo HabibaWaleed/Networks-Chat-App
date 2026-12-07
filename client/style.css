@@ -132,3 +132,6 @@ button:active {
     text-align: right;
 }
 
+[hidden] {
+    display: none !important;
+}

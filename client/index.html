@@ -9,21 +9,40 @@
 <body>
     <main>
         <!-- Login and registration screen -->
-        <section id="login-screen">
-            <h1>Messaging App</h1>
+<section id="login-screen">
+    <h1>Messaging App</h1>
 
-            <form id="login-form">
-                <label for="username">Username</label>
-                <input type="text" id="username" required>
+    <form id="login-form">
+        <label for="username">Username</label>
+        <input type="text" id="username" required>
 
-                <label for="password">Password</label>
-                <input type="password" id="password" required>
+        <label for="password">Password</label>
+        <input type="password" id="password" required>
 
-                <button type="submit">Log In</button>
-            </form>
+        <button type="submit">Log In</button>
+    </form>
 
-            <p id="login-error"></p>
-        </section>
+    <p id="login-error"></p>
+
+    <button type="button" id="show-register-button">
+        Create an account
+    </button>
+
+    <form id="register-form" hidden>
+        <h2>Create an account</h2>
+
+        <label for="register-username">Username</label>
+        <input type="text" id="register-username" required>
+
+        <label for="register-password">Password</label>
+        <input type="password" id="register-password" required>
+
+        <button type="submit">Register</button>
+        <button type="button" id="show-login-button">Back to Log In</button>
+    </form>
+
+    <p id="register-error"></p>
+</section>
 
         <!-- Chat list screen -->
         <section id="chat-list-screen" hidden>

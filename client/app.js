@@ -4,6 +4,10 @@ const chatScreen = document.getElementById("chat-screen");
 
 const loginForm = document.getElementById("login-form");
 const loginError = document.getElementById("login-error");
+const registerForm = document.getElementById("register-form");
+const registerError = document.getElementById("register-error");
+const showRegisterButton = document.getElementById("show-register-button");
+const showLoginButton = document.getElementById("show-login-button");
 const chatList = document.getElementById("chat-list");
 
 const chatTitle = document.getElementById("chat-title");
@@ -21,6 +25,8 @@ const chats = [
     { id: "user:3", name: "Sam", type: "person", online: false, typing: false },
     { id: "group:1", name: "Project Group", type: "group", online: false, typing: false }
 ];
+// Temporary accounts for local demo testing
+const demoUsers = {};
 
 // Store messages separately for each chat
 const chatMessages = {
@@ -79,6 +85,8 @@ function handleIncomingMessage(message) {
 
 
 // Show the chat list after a sample login
+
+// Log in using a temporary demo account
 loginForm.addEventListener("submit", function (event) {
     event.preventDefault();
 
@@ -90,12 +98,65 @@ loginForm.addEventListener("submit", function (event) {
         return;
     }
 
+    if (demoUsers[username] !== password) {
+        loginError.textContent = "Invalid username or password.";
+        return;
+    }
+
     loginError.textContent = "";
     loginScreen.hidden = true;
     chatListScreen.hidden = false;
 
     showChats();
 });
+
+// Show the registration form
+showRegisterButton.addEventListener("click", function () {
+    loginForm.hidden = true;
+    loginError.textContent = "";
+
+    registerForm.hidden = false;
+    registerError.textContent = "";
+});
+
+// Return to the login form
+showLoginButton.addEventListener("click", function () {
+    registerForm.hidden = true;
+    registerError.textContent = "";
+
+    loginForm.hidden = false;
+    loginError.textContent = "";
+});
+
+
+// Handle registration in demo mode
+// Handle registration in demo mode
+registerForm.addEventListener("submit", function (event) {
+    event.preventDefault();
+
+    const username = document.getElementById("register-username").value.trim();
+    const password = document.getElementById("register-password").value;
+
+    if (username === "" || password === "") {
+        registerError.textContent = "Please enter a username and password.";
+        return;
+    }
+
+    if (demoUsers[username] !== undefined) {
+        registerError.textContent = "That username is already registered.";
+        return;
+    }
+
+    demoUsers[username] = password;
+
+    registerError.textContent = "Demo account created. You can now log in.";
+    document.getElementById("username").value = username;
+    document.getElementById("password").value = "";
+
+    registerForm.reset();
+});
+
+
 
 // Add the sample chats to the list
 function showChats() {
@@ -166,14 +227,21 @@ function showMessages() {
         textElement.textContent = message.text;
         messageElement.appendChild(textElement);
 
-        // Display the message time
-        const timeElement = document.createElement("span");
-        timeElement.className = "message-status";
-        timeElement.textContent = message.time.toLocaleTimeString([], {
-            hour: "2-digit",
-            minute: "2-digit"
-        });
-        messageElement.appendChild(timeElement);
+        // Display the message time and temporary status
+const timeElement = document.createElement("span");
+timeElement.className = "message-status";
+
+let messageInfo = message.time.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit"
+});
+
+if (message.sentByMe) {
+    messageInfo += " ✓";
+}
+
+timeElement.textContent = messageInfo;
+messageElement.appendChild(timeElement);
 
         messagesArea.appendChild(messageElement);
     }
