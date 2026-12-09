@@ -2,13 +2,14 @@ import asyncio
 import json
 import time
 
+import anyio
 from starlette.responses import JSONResponse, StreamingResponse
 from starlette.routing import Route
 
 try:
-    from . import core, db   
+    from . import core, db, stats  
 except ImportError:
-    import core, db           
+    import core, db, stats         
 
 
 def user_from_request(request):
@@ -53,35 +54,41 @@ async def stream(request):
     if user_id not in streams:
         streams[user_id] = set()
     streams[user_id].add(conn)                     
-    await core.connect(user_id, conn)               
+    await core.connect(user_id, conn) 
+    stats.connected("sse")              
 
     async def events():
         try:
             while True:
                 try:
-                    msg = await asyncio.wait_for(conn.queue.get(), timeout=3)   # step 1
-                    yield format_event(msg)                                     # step 2
-                except asyncio.TimeoutError:                                    # step 3: 3 s, nothing came
+                    msg = await asyncio.wait_for(conn.queue.get(), timeout=3) 
+                    event = format_event(msg)
+                    stats.message_out(len(event.encode()))
+                    yield event                                     
+                except asyncio.TimeoutError:                                    
                     pass
-                if time.time() - conn.last_seen > 10:                       # silent for 10+ s?
-                    break                                                   # Bob is gone: leave the loop
-        finally:                                    # runs however the loop ends: break, closed tab, error
-            streams[user_id].discard(conn)          # take the form off the list
-            await core.disconnect(user_id, conn)    # tell the sorting room he left
-
+                if time.time() - conn.last_seen > 10:                      
+                    break                                                   
+        finally:                                   
+            streams[user_id].discard(conn)          
+            stats.disconnected("sse")
+            with anyio.CancelScope(shield=True): 
+                await core.disconnect(user_id, conn) 
     return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 async def send(request):
-    user_id = user_from_request(request)                  # wristband check
+    user_id = user_from_request(request)                  
     if user_id is None:
         return JSONResponse({"error": "please log in"}, status_code=401)
     mark_alive(user_id)
     try:
-        msg = await request.json()                        # body text -> dict (one POST = one message)
+        raw = await request.body()
+        msg = await request.json()                       
     except ValueError:
         return JSONResponse({"error": "body must be JSON"}, status_code=400)
-    msg["from"] = user_id                                 # trust the token, not what the phone claims
-    await core.handle(user_id, msg)                       # hand it to the sorting room
+    stats.message_in(len(raw))
+    msg["from"] = user_id                                 
+    await core.handle(user_id, msg)                      
     return JSONResponse({"ok": True})
 
 routes = [

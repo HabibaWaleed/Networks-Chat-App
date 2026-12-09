@@ -1,5 +1,6 @@
 import socket
 import qrcode
+import qrcode.image.svg
 
 
 def get_lan_ip():
@@ -23,6 +24,9 @@ def show_qr(port=8000):
     code.print_ascii(invert=True)  
     print("Scan to open the chat:", url)
 
+def qr_svg(port=8000):
+    img = qrcode.make(chat_url(port), image_factory=qrcode.image.svg.SvgPathImage)
+    return img.to_string(encoding="unicode")
 
 if __name__ == "__main__":
     show_qr()
