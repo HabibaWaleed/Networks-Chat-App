@@ -12,6 +12,8 @@ const registerForm = document.getElementById("register-form");
 const registerError = document.getElementById("register-error");
 const showRegisterButton = document.getElementById("show-register-button");
 const showLoginButton = document.getElementById("show-login-button");
+const authTitle = document.getElementById("auth-title");
+const authSubtitle = document.getElementById("auth-subtitle");
 const chatList = document.getElementById("chat-list");
 const listError = document.getElementById("list-error");
 
@@ -44,6 +46,8 @@ let typingTimer = null;
 let typingSendTimer = null;
 let lastSequence = 0;
 let outgoingQueue = [];
+let outgoingInFlight = new Set();
+let outgoingRetryTimer = null;
 let isLoggingOut = false;
 
 let chatMessages = {};
@@ -253,21 +257,43 @@ function updateMessageStatus(messageId, status, seq) {
     if (currentChat) showMessages();
 }
 
+function scheduleOutgoingRetry() {
+    clearTimeout(outgoingRetryTimer);
+    outgoingRetryTimer = setTimeout(() => {
+        if (selectedProtocol === "sse" && eventSource) {
+            flushOutgoingQueue();
+        }
+    }, 2000);
+}
+
 function sendProtocolMessage(message) {
+    if (outgoingInFlight.has(message.id)) return true;
+
     if (selectedProtocol === "websocket") {
         if (socket && socket.readyState === WebSocket.OPEN) {
-            socket.send(JSON.stringify(message));
-            return true;
+            try {
+                socket.send(JSON.stringify(message));
+                outgoingInFlight.add(message.id);
+                return true;
+            } catch (error) {
+                console.error("WebSocket send failed:", error);
+                return false;
+            }
         }
         return false;
     }
 
     if (eventSource) {
+        // Keep the message in outgoingQueue until its server ACK arrives.
+        // A failed POST removes only the in-flight marker, so it can be retried.
+        outgoingInFlight.add(message.id);
         apiRequest("/api/send", {
             method: "POST",
             body: JSON.stringify(message)
         }).catch(error => {
-            chatError.textContent = error.message;
+            outgoingInFlight.delete(message.id);
+            chatError.textContent = `Message not sent. Retrying... (${error.message})`;
+            scheduleOutgoingRetry();
         });
         return true;
     }
@@ -279,10 +305,9 @@ function flushOutgoingQueue() {
         (!socket || socket.readyState !== WebSocket.OPEN)) return;
     if (selectedProtocol === "sse" && !eventSource) return;
 
-    const pending = [...outgoingQueue];
-    for (const message of pending) {
-        if (sendProtocolMessage(message)) {
-            outgoingQueue = outgoingQueue.filter(item => item.id !== message.id);
+    for (const message of [...outgoingQueue]) {
+        if (!outgoingInFlight.has(message.id)) {
+            sendProtocolMessage(message);
         }
     }
 }
@@ -322,6 +347,7 @@ function handleIncomingMessage(message) {
 
     if (message.type === "ack") {
         outgoingQueue = outgoingQueue.filter(item => item.id !== message.id);
+        outgoingInFlight.delete(message.id);
         updateMessageStatus(message.id, "sent", message.seq);
         return;
     }
@@ -389,6 +415,7 @@ function connectWebSocket() {
 
     socket.onopen = () => {
         reconnectDelay = 1000;
+        outgoingInFlight.clear();
         setConnectionStatus("Connected (WebSocket)", true);
         flushOutgoingQueue();
     };
@@ -406,6 +433,7 @@ function connectWebSocket() {
     };
 
     socket.onclose = () => {
+        outgoingInFlight.clear();
         setConnectionStatus("Reconnecting (WebSocket)...", false);
         if (!isLoggingOut && selectedProtocol === "websocket") {
             reconnectTimer = setTimeout(() => {
@@ -443,6 +471,9 @@ function connectSSE() {
     setConnectionStatus("Connecting (SSE)...", false);
 
     eventSource.onopen = () => {
+        reconnectDelay = 1000;
+        // Retry unacknowledged messages after every SSE reconnection.
+        outgoingInFlight.clear();
         setConnectionStatus("Connected (SSE)", true);
         flushOutgoingQueue();
     };
@@ -480,6 +511,7 @@ function connectSSE() {
 function connectSelectedProtocol() {
     closeWebSocket();
     closeSSE();
+    outgoingInFlight.clear();
     reconnectDelay = 1000;
     if (selectedProtocol === "websocket") connectWebSocket();
     else connectSSE();
@@ -625,12 +657,18 @@ registerForm.addEventListener("submit", async event => {
         registerForm.reset();
         registerForm.hidden = true;
         loginForm.hidden = false;
+        loginScreen.classList.remove("is-registering");
+        authTitle.textContent = "Welcome back";
+        authSubtitle.textContent = "Sign in to continue your conversations.";
     } catch (error) {
         registerError.textContent = error.message;
     }
 });
 
 showRegisterButton.addEventListener("click", () => {
+    loginScreen.classList.add("is-registering");
+    authTitle.textContent = "Join the conversation";
+    authSubtitle.textContent = "Create an account and connect with your people.";
     loginForm.hidden = true;
     registerForm.hidden = false;
     loginError.textContent = "";
@@ -638,6 +676,9 @@ showRegisterButton.addEventListener("click", () => {
 });
 
 showLoginButton.addEventListener("click", () => {
+    loginScreen.classList.remove("is-registering");
+    authTitle.textContent = "Welcome back";
+    authSubtitle.textContent = "Sign in to continue your conversations.";
     registerForm.hidden = true;
     loginForm.hidden = false;
     registerError.textContent = "";
@@ -647,6 +688,15 @@ backButton.addEventListener("click", () => {
     currentChat = null;
     typingIndicator.textContent = "";
     setScreen("list");
+});
+
+messageInput.addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        if (messageForm.requestSubmit) messageForm.requestSubmit();
+        else messageForm.dispatchEvent(new Event("submit", { cancelable: true }));
+    }
+    // Shift+Enter is left untouched so the browser inserts a newline.
 });
 
 messageForm.addEventListener("submit", event => {
@@ -712,6 +762,8 @@ logoutButton.addEventListener("click", () => {
     users = [];
     chatMessages = {};
     outgoingQueue = [];
+    outgoingInFlight.clear();
+    clearTimeout(outgoingRetryTimer);
     lastSequence = 0;
     setScreen("login");
     loginForm.reset();

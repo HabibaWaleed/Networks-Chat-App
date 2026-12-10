@@ -9,7 +9,13 @@
 <body>
 <main>
     <section id="login-screen" class="auth-screen">
-        <h1>Messaging App</h1>
+        <div class="auth-brand">
+            <div class="brand-mark" aria-hidden="true">N</div>
+            <p class="eyebrow">NETWORKS CHAT</p>
+            <h1 id="auth-title">Welcome back</h1>
+            <p id="auth-subtitle">Sign in to continue your conversations.</p>
+        </div>
+        <div class="auth-card">
         <form id="login-form">
             <label for="username">Username</label>
             <input type="text" id="username" autocomplete="username" required>
@@ -18,10 +24,14 @@
             <button type="submit">Log In</button>
         </form>
         <p id="login-error" class="error" role="alert"></p>
-        <button type="button" id="show-register-button" class="secondary-button">Create an account</button>
+        <div class="auth-switch">
+            <span>New here?</span>
+            <button type="button" id="show-register-button" class="text-button">Create an account</button>
+        </div>
 
         <form id="register-form" hidden>
-            <h2>Create an account</h2>
+            <h2>Create your account</h2>
+            <p class="form-description">A few details and you're ready to start chatting.</p>
             <label for="register-username">Username</label>
             <input type="text" id="register-username" autocomplete="username" required>
             <label for="register-password">Password</label>
@@ -30,6 +40,7 @@
             <button type="button" id="show-login-button" class="secondary-button">Back to Log In</button>
         </form>
         <p id="register-error" class="error" role="alert"></p>
+        </div>
     </section>
 
     <section id="chat-list-screen" hidden>
