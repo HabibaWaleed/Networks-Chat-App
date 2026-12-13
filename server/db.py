@@ -179,3 +179,7 @@ def list_groups_for(user_id):
         (user_id,),
     ).fetchall()
     return [dict(row) for row in rows]
+
+def get_seq_by_id(msg_id):
+    row = conn.execute("SELECT seq FROM messages WHERE id = ?", (msg_id,)).fetchone()
+    return row["seq"] if row else None
