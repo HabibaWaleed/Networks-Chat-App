@@ -16,6 +16,9 @@ def user_from_request(request):
     token = request.query_params.get("token") or request.headers.get("authorization", "").replace("Bearer ", "")
     return db.get_user_from_token(token)
 
+def last_seq_from(request):
+    value = request.headers.get("last-event-id") or request.query_params.get("lastSeq") or "0"
+    return int(value) if value.isdigit() else 0
 
 class SSEConn:
     def __init__(self, user_id):
@@ -54,7 +57,7 @@ async def stream(request):
     if user_id not in streams:
         streams[user_id] = set()
     streams[user_id].add(conn)                     
-    await core.connect(user_id, conn) 
+    await core.connect(user_id, conn, last_seq_from(request))    
     stats.connected("sse")              
 
     async def events():

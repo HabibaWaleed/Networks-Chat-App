@@ -8,11 +8,11 @@ from . import auth, sse_adapter, stats, ws_adapter
 
 app = Starlette(
     routes=[
-        # Member 3: stats dashboard and API
+        # Member 4: stats dashboard and API
         *stats.routes,
         # Member 2: registration, login, users, and groups
         *auth.routes,
-        # Member 3: SSE fallback transport
+        # Member 4: SSE fallback transport
         *sse_adapter.routes,
         # Member 1: WebSocket transport
         *ws_adapter.routes,
