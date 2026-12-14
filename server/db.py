@@ -49,7 +49,7 @@ def hash_password(password, salt):
 def register_user(username, password):
     """Create a user and return the new user_id."""
     if not username or not password:
-        raise ValueError("username and password are required")
+        raise ValueError("Username and password are required")
     salt = os.urandom(16)  # 16 random bytes
     try:
         with conn:  # "with conn" saves (commits) the change
@@ -58,7 +58,7 @@ def register_user(username, password):
                 (username, salt, hash_password(password, salt)),
             )
     except sqlite3.IntegrityError:  # UNIQUE rule broken
-        raise ValueError("username already taken")
+        raise ValueError("Username already taken")
     return cursor.lastrowid
 
 
@@ -67,8 +67,10 @@ def login(username, password):
     user = conn.execute(
         "SELECT * FROM users WHERE username = ?", (username,)
     ).fetchone()
-    if user is None or hash_password(password, user["salt"]) != user["password_hash"]:
-        raise ValueError("wrong username or password")
+    if user is None:                                   # no user with that name
+        raise ValueError("No account with that username. Create one below.")
+    if hash_password(password, user["salt"]) != user["password_hash"]:
+        raise ValueError("Wrong username or password.")
     token = secrets.token_hex(16)  # random text that is hard to guess
     with conn:
         conn.execute("INSERT INTO tokens VALUES (?, ?)", (token, user["id"]))
@@ -134,7 +136,7 @@ def get_missed(user_id, last_seq):
 def set_status(msg_id, status):
     """status is "delivered" or "read". A read message stays read."""
     if status not in ("delivered", "read"):
-        raise ValueError("status must be delivered or read")
+        raise ValueError("Status must be delivered or read")
     with conn:
         conn.execute(
             "UPDATE messages SET status = ? WHERE id = ? AND status != 'read'",
@@ -154,7 +156,7 @@ def add_member(group_id, user_id):
 def create_group(name, member_ids):
     """Create a group, add the members and return the group_id."""
     if not name:
-        raise ValueError("group name is required")
+        raise ValueError("Group name is required")
     with conn:
         group_id = conn.execute(
             "INSERT INTO groups (name) VALUES (?)", (name,)

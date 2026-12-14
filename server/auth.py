@@ -51,7 +51,10 @@ async def groups(request):
     if me is None:
         return error("please log in", 401)
     if request.method == "GET":
-        return JSONResponse({"groups": db.list_groups_for(me)})
+        groups = db.list_groups_for(me)
+        for group in groups:                      # also send who is in each group
+            group["members"] = db.get_group_members(group["id"])
+        return JSONResponse({"groups": groups})
     try:
         data = await request.json()
         members = [me] + data["member_ids"]  # the creator is a member too

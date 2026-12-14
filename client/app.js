@@ -27,6 +27,7 @@ const backButton = document.getElementById("back-button");
 const logoutButton = document.getElementById("logout-button");
 const createGroupButton = document.getElementById("create-group-button");
 const typingIndicator = document.getElementById("typing-indicator");
+const chatMembers = document.getElementById("chat-members");
 const protocolSelect = document.getElementById("protocol-select");
 const connectionStatus = document.getElementById("connection-status");
 
@@ -51,6 +52,7 @@ let outgoingRetryTimer = null;
 let isLoggingOut = false;
 
 let chatMessages = {};
+let unread = {};                 // chat id -> number of unread incoming messages
 
 function storageKey(name) {
     return `networks-chat-${userId}-${name}`;
@@ -70,6 +72,7 @@ function createMessageId() {
 function loadLocalState() {
     try {
         lastSequence = Number(localStorage.getItem(storageKey("last-seq")) || 0);
+        unread = JSON.parse(localStorage.getItem(storageKey("unread")) || "{}");
         const saved = JSON.parse(localStorage.getItem(storageKey("messages")) || "{}");
         chatMessages = {};
         for (const chatId of Object.keys(saved)) {
@@ -81,6 +84,7 @@ function loadLocalState() {
     } catch (error) {
         lastSequence = 0;
         chatMessages = {};
+        unread = {};
     }
 }
 
@@ -89,6 +93,7 @@ function saveLocalState() {
     try {
         localStorage.setItem(storageKey("last-seq"), String(lastSequence));
         localStorage.setItem(storageKey("messages"), JSON.stringify(chatMessages));
+        localStorage.setItem(storageKey("unread"), JSON.stringify(unread));
     } catch (error) {
         console.warn("Could not save local chat history:", error);
     }
@@ -126,6 +131,7 @@ function setScreen(screen) {
     loginScreen.hidden = screen !== "login";
     chatListScreen.hidden = screen !== "list";
     chatScreen.hidden = screen !== "chat";
+    groupScreen.hidden = screen !== "group";
 }
 
 function normalizeChat(chat) {
@@ -133,11 +139,13 @@ function normalizeChat(chat) {
         id: chat.id,
         name: chat.name,
         type: chat.type,
+        members: chat.members || [],
         online: false
     };
 }
 
 async function loadChats() {
+    const wasOnline = new Set(chats.filter(item => item.online).map(item => item.id));
     listError.textContent = "";
     const [usersResult, groupsResult] = await Promise.all([
         apiRequest("/api/users"),
@@ -159,10 +167,11 @@ async function loadChats() {
         chats.push(normalizeChat({
             id: `group:${group.id}`,
             name: group.name,
-            type: "group"
+            type: "group",
+            members: group.members
         }));
     }
-
+    for (const chat of chats) chat.online = wasOnline.has(chat.id);
     showChats();
 }
 
@@ -183,6 +192,14 @@ function showChats() {
         name.textContent = chat.name;
         item.appendChild(name);
 
+        if (unread[chat.id]) {
+            item.classList.add("has-unread");
+            const badge = document.createElement("span");
+            badge.className = "unread-badge";
+            badge.textContent = unread[chat.id];
+            item.appendChild(badge);
+        }
+
         if (chat.type === "person") {
             const status = document.createElement("span");
             status.className = chat.online ? "online-dot" : "offline-dot";
@@ -196,10 +213,21 @@ function showChats() {
 }
 
 function updatePresence(message) {
-    const chat = chats.find(item => item.id === `user:${message.from}`);
+    if (Number(message.from) === Number(userId)) return;      // news about myself: ignore
+    const chatId = `user:${message.from}`;
+    const chat = chats.find(item => item.id === chatId);
     if (chat) {
         chat.online = message.body === "online";
         showChats();
+    } else if (message.body === "online") {
+        // Someone we don't know yet (just registered): reload the list ONCE, then mark them online.
+        loadChats().then(() => {
+            const added = chats.find(item => item.id === chatId);
+            if (added) {
+                added.online = true;
+                showChats();
+            }
+        }).catch(() => {});
     }
 }
 
@@ -243,11 +271,15 @@ function addMessageIfNew(chatId, newMessage) {
     return newMessage;
 }
 
+const STATUS_ORDER = { sending: 0, sent: 1, delivered: 2, read: 3 };
+
 function updateMessageStatus(messageId, status, seq) {
     for (const chatId of Object.keys(chatMessages)) {
         const message = chatMessages[chatId].find(item => item.id === messageId);
         if (message) {
-            message.status = status;
+            if ((STATUS_ORDER[status] ?? 0) >= (STATUS_ORDER[message.status] ?? 0)) {
+                message.status = status;               // ticks only move forward
+            }
             if (seq !== undefined && seq !== null) message.seq = Number(seq);
             break;
         }
@@ -267,13 +299,16 @@ function scheduleOutgoingRetry() {
 }
 
 function sendProtocolMessage(message) {
-    if (outgoingInFlight.has(message.id)) return true;
+    // Only chat messages wait for an ACK. Typing signals and read receipts are
+    // fire-and-forget (typing has no id), so they must never be marked "in flight".
+    const tracked = message.type === "msg";
+    if (tracked && outgoingInFlight.has(message.id)) return true;
 
     if (selectedProtocol === "websocket") {
         if (socket && socket.readyState === WebSocket.OPEN) {
             try {
                 socket.send(JSON.stringify(message));
-                outgoingInFlight.add(message.id);
+                if (tracked) outgoingInFlight.add(message.id);
                 return true;
             } catch (error) {
                 console.error("WebSocket send failed:", error);
@@ -286,11 +321,12 @@ function sendProtocolMessage(message) {
     if (eventSource) {
         // Keep the message in outgoingQueue until its server ACK arrives.
         // A failed POST removes only the in-flight marker, so it can be retried.
-        outgoingInFlight.add(message.id);
+        if (tracked) outgoingInFlight.add(message.id);
         apiRequest("/api/send", {
             method: "POST",
             body: JSON.stringify(message)
         }).catch(error => {
+            if (!tracked) return;          // a lost typing signal or read receipt doesn't matter
             outgoingInFlight.delete(message.id);
             chatError.textContent = `Message not sent. Retrying... (${error.message})`;
             scheduleOutgoingRetry();
@@ -335,11 +371,20 @@ function handleIncomingMessage(message) {
             status: message.status || (isMine ? "sent" : "received")
         };
 
+        const isNew = !(chatMessages[chatId] || []).some(item => item.id === message.id);
         addMessageIfNew(chatId, savedMessage);
+        const chatIsOpen = currentChat && currentChat.id === chatId;
+        if (isNew && !isMine && !chatIsOpen && message.status !== "read") {
+            unread[chatId] = (unread[chatId] || 0) + 1;
+            saveLocalState();
+            showChats();
+            updateUnreadTitle();
+        }
+        if (!chats.some(item => item.id === chatId)) loadChats().catch(() => {});
         updateLastSequence(message);
 
-        if (!isMine && currentChat && currentChat.id === chatId) {
-            sendReadReceipt(message);
+        if (!isMine && chatId.startsWith("user:") && currentChat && currentChat.id === chatId) {
+            sendReadReceipt(message);   // read receipts only in 1:1 chats
         }
         if (currentChat && currentChat.id === chatId) showMessages();
         return;
@@ -517,10 +562,19 @@ function connectSelectedProtocol() {
     else connectSSE();
 }
 
+function updateUnreadTitle() {
+    const total = Object.values(unread).reduce((sum, count) => sum + count, 0);
+    document.title = total ? `(${total}) Messaging App` : "Messaging App";
+}
+
 function openChat(chat) {
     currentChat = chat;
+    delete unread[chat.id];          // opening a chat marks it as seen
+    saveLocalState();
+    updateUnreadTitle();
     chatTitle.textContent = chat.name;
     chatError.textContent = "";
+    chatMembers.textContent = chat.type === "group" ? memberNames(chat) : "";
     setScreen("chat");
     showMessages();
 
@@ -536,6 +590,16 @@ function openChat(chat) {
     }
 }
 
+function usernameOf(id) {
+    if (Number(id) === Number(userId)) return "You";
+    const user = users.find(item => Number(item.id) === Number(id));
+    return user ? user.username : "Someone";
+}
+
+function memberNames(chat) {
+    return (chat.members || []).map(usernameOf).join(", ");
+}
+
 function showMessages() {
     if (!currentChat) return;
     messagesArea.innerHTML = "";
@@ -546,6 +610,13 @@ function showMessages() {
         messageElement.className = message.sentByMe
             ? "message message-sent"
             : "message message-received";
+
+        if (currentChat.type === "group" && !message.sentByMe) {
+            const senderElement = document.createElement("div");
+            senderElement.className = "message-sender";
+            senderElement.textContent = usernameOf(message.from);
+            messageElement.appendChild(senderElement);
+        }
 
         const textElement = document.createElement("div");
         textElement.textContent = message.text;
@@ -558,14 +629,21 @@ function showMessages() {
             minute: "2-digit"
         });
 
-        let statusText = "";
+        info.textContent = time;
         if (message.sentByMe) {
-            if (message.status === "read") statusText = " ✓✓";
-            else if (message.status === "delivered") statusText = " ✓✓";
-            else if (message.status === "sent") statusText = " ✓";
-            else statusText = " Sending...";
+            const tick = document.createElement("span");
+            if (message.status === "read") {
+                tick.textContent = " ✓✓";
+                tick.className = "tick-read";          // blue: opened by the other person
+            } else if (message.status === "delivered") {
+                tick.textContent = " ✓✓";              // grey: reached their phone(s)
+            } else if (message.status === "sent") {
+                tick.textContent = " ✓";               // saved by the server
+            } else {
+                tick.textContent = " Sending...";
+            }
+            info.appendChild(tick);
         }
-        info.textContent = time + statusText;
         messageElement.appendChild(info);
         messagesArea.appendChild(messageElement);
     }
@@ -573,40 +651,93 @@ function showMessages() {
     messagesArea.scrollTop = messagesArea.scrollHeight;
 }
 
+// ---------- New-group screen: a name box and a tick-list of people ----------
+const groupScreen = document.getElementById("group-screen");
+const groupForm = document.getElementById("group-form");
+const groupNameInput = document.getElementById("group-name");
+const groupMembersList = document.getElementById("group-members");
+const groupError = document.getElementById("group-error");
+const groupCancelButton = document.getElementById("group-cancel-button");
+
 async function createGroup() {
-    const name = prompt("Enter a name for the group:");
-    if (!name || !name.trim()) return;
-
-    const memberNames = prompt(
-        "Enter usernames to add, separated by commas (you will be added automatically):"
-    );
-    if (memberNames === null) return;
-
-    const wantedNames = memberNames.split(",").map(value => value.trim()).filter(Boolean);
-    const memberIds = [];
-
-    for (const memberName of wantedNames) {
-        const user = users.find(item => item.username.toLowerCase() === memberName.toLowerCase());
-        if (!user) {
-            listError.textContent = `User "${memberName}" was not found.`;
-            return;
-        }
-        if (!memberIds.includes(Number(user.id))) memberIds.push(Number(user.id));
+    try {
+        await loadChats();               // so people who registered since login appear
+    } catch (error) {
+        listError.textContent = error.message;
+        return;
     }
+    groupForm.reset();
+    groupError.textContent = "";
+    groupMembersList.innerHTML = "";
+    for (const user of users) {
+        const item = document.createElement("li");
+        const label = document.createElement("label");
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.value = user.id;
+        label.appendChild(box);
+        label.append(user.username);
+        item.appendChild(label);
+        groupMembersList.appendChild(item);
+    }
+    setScreen("group");
+}
 
+groupForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const name = groupNameInput.value.trim();
+    const memberIds = [...groupMembersList.querySelectorAll("input:checked")]
+        .map(box => Number(box.value));
+    if (!name) {
+        groupError.textContent = "Please give the group a name.";
+        return;
+    }
+    if (memberIds.length === 0) {
+        groupError.textContent = "Please choose at least one person.";
+        return;
+    }
     try {
         await apiRequest("/api/groups", {
             method: "POST",
-            body: JSON.stringify({ name: name.trim(), member_ids: memberIds })
+            body: JSON.stringify({ name, member_ids: memberIds })
         });
         await loadChats();
+        setScreen("list");
     } catch (error) {
-        listError.textContent = error.message;
+        groupError.textContent = error.message;
     }
+});
+
+groupCancelButton.addEventListener("click", () => setScreen("list"));
+groupMembersList.addEventListener("change", () => { groupError.textContent = ""; });
+
+// ---------- Stay logged in across a page refresh ----------
+const SESSION_KEY = "networks-chat-session";
+
+function saveSession() {
+    try {
+        localStorage.setItem(SESSION_KEY, JSON.stringify({ token, userId, protocol: selectedProtocol }));
+    } catch (error) {
+        // Private mode may block storage; then a refresh simply asks to log in again.
+    }
+}
+
+async function startSession(newToken, newUserId) {
+    token = newToken;
+    userId = newUserId;
+    isLoggingOut = false;
+    loadLocalState();
+    await loadChats();                  // fails with 401 if the token is no longer valid
+    setScreen("list");
+    selectedProtocol = protocolSelect.value;
+    connectSelectedProtocol();
+    saveSession();
+    updateUnreadTitle();
 }
 
 loginForm.addEventListener("submit", async event => {
     event.preventDefault();
+    registerError.textContent = "";
     loginError.textContent = "";
 
     const username = document.getElementById("username").value.trim();
@@ -621,15 +752,7 @@ loginForm.addEventListener("submit", async event => {
         const data = await result.json();
         if (!result.ok) throw new Error(data.error || "Login failed.");
 
-        token = data.token;
-        userId = Number(data.user_id);
-        isLoggingOut = false;
-        loadLocalState();
-        await loadChats();
-
-        setScreen("list");
-        selectedProtocol = protocolSelect.value;
-        connectSelectedProtocol();
+        await startSession(data.token, Number(data.user_id));
     } catch (error) {
         loginError.textContent = error.message;
     }
@@ -651,6 +774,7 @@ registerForm.addEventListener("submit", async event => {
         const data = await result.json();
         if (!result.ok) throw new Error(data.error || "Registration failed.");
 
+        registerError.className = "success";
         registerError.textContent = "Account created. You can now log in.";
         document.getElementById("username").value = username;
         document.getElementById("password").value = "";
@@ -661,6 +785,7 @@ registerForm.addEventListener("submit", async event => {
         authTitle.textContent = "Welcome back";
         authSubtitle.textContent = "Sign in to continue your conversations.";
     } catch (error) {
+        registerError.className = "error";
         registerError.textContent = error.message;
     }
 });
@@ -688,15 +813,17 @@ backButton.addEventListener("click", () => {
     currentChat = null;
     typingIndicator.textContent = "";
     setScreen("list");
+    loadChats().catch(() => {});      // pick up new users and groups
 });
 
 messageInput.addEventListener("keydown", event => {
-    if (event.key === "Enter" && !event.shiftKey) {
+    const isPhone = window.matchMedia("(pointer: coarse)").matches;
+    if (event.key === "Enter" && !event.shiftKey && !isPhone) {
         event.preventDefault();
         if (messageForm.requestSubmit) messageForm.requestSubmit();
         else messageForm.dispatchEvent(new Event("submit", { cancelable: true }));
     }
-    // Shift+Enter is left untouched so the browser inserts a newline.
+    // Shift+Enter (and Enter on phones) is left untouched so the browser inserts a newline.
 });
 
 messageForm.addEventListener("submit", event => {
@@ -747,12 +874,14 @@ messageInput.addEventListener("input", () => {
 protocolSelect.addEventListener("change", () => {
     selectedProtocol = protocolSelect.value;
     connectSelectedProtocol();
+    saveSession();                      // remember the protocol across refreshes
 });
 
 createGroupButton.addEventListener("click", createGroup);
 
 logoutButton.addEventListener("click", () => {
     isLoggingOut = true;
+    try { localStorage.removeItem(SESSION_KEY); } catch (error) {}
     closeWebSocket();
     closeSSE();
     token = null;
@@ -761,6 +890,8 @@ logoutButton.addEventListener("click", () => {
     chats = [];
     users = [];
     chatMessages = {};
+    unread = {};
+    updateUnreadTitle();
     outgoingQueue = [];
     outgoingInFlight.clear();
     clearTimeout(outgoingRetryTimer);
@@ -776,3 +907,21 @@ window.addEventListener("beforeunload", () => {
     closeWebSocket();
     closeSSE();
 });
+
+// On page load: if a session was saved, go straight back in.
+(async function restoreSession() {
+    let saved = null;
+    try {
+        saved = JSON.parse(localStorage.getItem(SESSION_KEY));
+    } catch (error) {}
+    if (!saved || !saved.token) return;
+    if (saved.protocol) protocolSelect.value = saved.protocol;
+    try {
+        await startSession(saved.token, Number(saved.userId));
+    } catch (error) {                   // token no longer valid (e.g. database was reset)
+        try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
+        token = null;
+        userId = null;
+        setScreen("login");
+    }
+})();

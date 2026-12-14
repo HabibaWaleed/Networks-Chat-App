@@ -225,6 +225,11 @@ button:active {
     overflow-wrap: anywhere;
 }
 
+.success {
+    color: #16864b;
+    min-height: 1em;
+}
+
 #chat-list {
     list-style: none;
     padding: 0;
@@ -391,3 +396,23 @@ button:active {
 [hidden] {
     display: none !important;
 }
+
+/* New-group screen */
+#group-form { margin-top: 12px; }
+.group-hint { margin: 8px 0 0; font-size: 14px; color: #555; }
+#group-members { list-style: none; padding: 0; margin: 0; border: 1px solid #ddd; border-radius: 6px; max-height: 45vh; overflow-y: auto; }
+#group-members li { border-bottom: 1px solid #eee; }
+#group-members li:last-child { border-bottom: 0; }
+#group-members label { display: flex; align-items: center; gap: 12px; padding: 14px 12px; cursor: pointer; }
+#group-members input { width: 22px; height: 22px; padding: 0; margin: 0; accent-color: #176b5b; }
+
+/* Group chats: members line and sender names */
+.chat-members { margin: 0; padding: 6px 12px 0; font-size: 12px; color: #666; overflow-wrap: anywhere; }
+.message-sender { font-size: 12px; font-weight: bold; color: #176b5b; margin-bottom: 2px; }
+
+/* Read receipts: blue double tick */
+.tick-read { color: #2a9df4; font-weight: bold; }
+
+/* Unread counter in the chat list */
+.unread-badge { min-width: 22px; height: 22px; padding: 0 7px; border-radius: 11px; background: #176b5b; color: #fff; font-size: 12px; font-weight: bold; display: inline-flex; align-items: center; justify-content: center; }
+.has-unread .chat-name { font-weight: bold; }

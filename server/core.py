@@ -4,6 +4,16 @@ from . import db
 # Maps user_id -> set of live connection objects.
 online = {}
 
+# Messages that some recipients have not received yet (they were offline):
+# msg_id -> (sender_id, set of user_ids still waiting). Kept in memory only.
+undelivered = {}
+
+
+# Mark a message delivered and tell the sender (their tick becomes a double tick).
+async def mark_delivered(msg_id, sender_id):
+    db.set_status(msg_id, "delivered")
+    await send_to(sender_id, {"type": "delivered", "id": msg_id})
+
 
 # Send a message dict to all live connections of one user, removing dead ones.
 async def send_to(user_id, msg):
@@ -33,6 +43,13 @@ async def connect(user_id, conn, last_seq=0):
             await conn.send(msg)
         except Exception:
             break
+        # If this user was the last one missing this message, it is now delivered to everyone.
+        waiting = undelivered.get(msg["id"])
+        if waiting and user_id in waiting[1]:
+            waiting[1].discard(user_id)
+            if not waiting[1]:
+                del undelivered[msg["id"]]
+                await mark_delivered(msg["id"], waiting[0])
 
     # Tell everyone online if this user just came online.
     if is_first:
@@ -111,15 +128,17 @@ async def handle(user_id, msg):
 
             await send_to(user_id, {"type": "ack", "id": msg_id, "seq": seq})
 
-            # Deliver only to intended recipients.
-            delivered_count = 0
+            # Deliver only to intended recipients; remember who did not get it (offline).
+            missing = set()
             for uid in targets:
-                delivered_count += await send_to(uid, msg)
+                if await send_to(uid, msg) == 0:
+                    missing.add(uid)
 
-            # Mark 1:1 message as delivered if at least one live connection received it.
-            if chat.startswith("user:") and delivered_count > 0:
-                db.set_status(msg_id, "delivered")
-                await send_to(user_id, {"type": "delivered", "id": msg_id})
+            # Delivered (double tick) only when EVERY recipient has it - 1:1 or group.
+            if targets and not missing:
+                await mark_delivered(msg_id, user_id)
+            elif missing:
+                undelivered[msg_id] = (user_id, missing)
 
         elif msg_type == "typing":
             chat = msg.get("chat")

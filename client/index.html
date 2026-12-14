@@ -53,6 +53,21 @@
         <ul id="chat-list"></ul>
     </section>
 
+    <section id="group-screen" hidden>
+        <header>
+            <button type="button" id="group-cancel-button" class="secondary-button">Cancel</button>
+            <h1>New group</h1>
+        </header>
+        <form id="group-form">
+            <label for="group-name">Group name</label>
+            <input type="text" id="group-name" placeholder="e.g. Project team" autocomplete="off">
+            <p class="group-hint">Choose members (you are added automatically)</p>
+            <ul id="group-members"></ul>
+            <button type="submit">Create group</button>
+        </form>
+        <p id="group-error" class="error" role="alert"></p>
+    </section>
+
     <section id="chat-screen" hidden>
         <header class="chat-header">
             <button type="button" id="back-button" class="secondary-button">Back</button>
@@ -63,13 +78,14 @@
                 <option value="sse">SSE</option>
             </select>
         </header>
+        <p id="chat-members" class="chat-members"></p>
         <div class="connection-row">
             <span id="connection-status" class="disconnected">Disconnected</span>
         </div>
         <div id="messages" aria-live="polite"></div>
         <p id="typing-indicator" aria-live="polite"></p>
         <form id="message-form">
-            <input type="text" id="message-input" placeholder="Write a message..." autocomplete="off" required>
+            <textarea id="message-input" rows="1" placeholder="Write a message..." autocomplete="off" required></textarea>
             <button type="submit">Send</button>
         </form>
         <p id="chat-error" class="error" role="alert"></p>

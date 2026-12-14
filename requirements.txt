@@ -2,3 +2,5 @@ starlette
 uvicorn[standard]
 qrcode
 anyio
+httpx
+websockets
